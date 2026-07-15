@@ -25,7 +25,7 @@ This usually requires a lot of boilerplate code (managing `SessionToken`, `Liste
 
 ## 🚀 Quick Start
 
-## The MediaSessionService Setup
+# The MediaSessionService Setup
 if you arent already using a service i highly recommend you to switch, this is the bare minimum you need to make your `PlaybackService` run. This service holds the `ExoPlayer` and the `MediaSession`, allowing background playback and external control.
 
 ```kotlin
@@ -82,7 +82,7 @@ private class PlaybackService : MediaSessionService() {
 
 ---
 
-### Your typical `MainActivity` or the class hosting your very root composable
+# Your typical `MainActivity` or the class hosting your very root composable
 ```kotlin
 private class YourMainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -98,7 +98,7 @@ private class YourMainActivity : ComponentActivity() {
 
 ---
 
-### Your Main `App()` composable 
+# Your Main `App()` composable 
 ```kotlin
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

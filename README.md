@@ -61,8 +61,8 @@ private class PlaybackService : MediaSessionService() {
         player.run {
             addMediaItems(
                 listOf(
-                    MediaItem.Builder().setMediaId("1").setUri("[http://nebula.shoutca.st:8545/stream](http://nebula.shoutca.st:8545/stream)").setMediaMetadata(MediaMetadata.Builder().setTitle("ZFM").setArtworkUri("[https://nz.radio.net/300/zfm.png?version=a00d95bdda87861f1584dc30caffb0f9](https://nz.radio.net/300/zfm.png?version=a00d95bdda87861f1584dc30caffb0f9)".toUri()).build()).build(),
-                    MediaItem.Builder().setMediaId("2").setUri("[https://live.visir.is/hls-radio/fm957/chunklist_DVR.m3u8](https://live.visir.is/hls-radio/fm957/chunklist_DVR.m3u8)").setMediaMetadata(MediaMetadata.Builder().setTitle("FM 957").setArtworkUri("[https://www.visir.is/mi/300x300/ci/ef50c5c5-6abf-4dfe-910c-04d88b6bdaef.png](https://www.visir.is/mi/300x300/ci/ef50c5c5-6abf-4dfe-910c-04d88b6bdaef.png)".toUri()).build()).build()
+                    MediaItem.Builder().setMediaId("1").setUri("http://nebula.shoutca.st:8545/stream").setMediaMetadata(MediaMetadata.Builder().setTitle("ZFM").setArtworkUri("https://nz.radio.net/300/zfm.png?version=a00d95bdda87861f1584dc30caffb0f9".toUri()).build()).build(),
+                    MediaItem.Builder().setMediaId("2").setUri("https://live.visir.is/hls-radio/fm957/chunklist_DVR.m3u8").setMediaMetadata(MediaMetadata.Builder().setTitle("FM 957").setArtworkUri("https://www.visir.is/mi/300x300/ci/ef50c5c5-6abf-4dfe-910c-04d88b6bdaef.png".toUri()).build()).build()
                 )
             )
         }
@@ -124,7 +124,5 @@ fun App() {
             }
         )
     }
-}
-```
 }
 ```

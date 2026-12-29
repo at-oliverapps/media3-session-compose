@@ -1,12 +1,15 @@
 # media3-session-compose
 
+[![Maven Central](https://img.shields.io/maven-central/v/io.oliverapps/media3-session-compose?label=Maven%20Central)](https://central.sonatype.com/artifact/io.oliverapps/media3-session-compose)
+[![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
+
 Start by adding the library to your project
 ```
-Groovy: implementation "io.oliverapps/media3-session-compose:1.10.1"
+Groovy: implementation "io.oliverapps:media3-session-compose:1.11.2"
 
-Kotlin: implementation("io.oliverapps/media3-session-compose:1.10.1")
+Kotlin: implementation("io.oliverapps:media3-session-compose:1.11.2")
 
-Version Catalog: media3-session-compose = { module = "io.oliverapps:media3-session-compose", version = "1.10.1" }
+Version Catalog: media3-session-compose = { module = "io.oliverapps:media3-session-compose", version = "1.11.2" }
 ```
 
 ## 🤔 What This Solves

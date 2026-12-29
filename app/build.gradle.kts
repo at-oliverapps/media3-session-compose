@@ -15,11 +15,11 @@ android {
     namespace = "io.oliverapps.media3.session.compose"
 
     compileSdk {
-        version = release(37)
+        version = release(36)
     }
 
     defaultConfig {
-        minSdk = 21
+        minSdk = 23
     }
 
     buildTypes {
@@ -122,8 +122,9 @@ tasks.withType<org.gradle.api.publish.maven.tasks.PublishToMavenRepository>().co
 }
 
 dependencies {
-    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.core)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
 }

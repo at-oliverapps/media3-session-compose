@@ -3,7 +3,7 @@ package io.oliverapps.media3.session.compose
 import android.content.ComponentName
 import android.content.Context
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -12,30 +12,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.session.MediaBrowser
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlin.coroutines.cancellation.CancellationException
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 /**
  * Remembers and manages a [MediaController] bound to [sessionToken] for the given [lifecycle].
  *
  * Connects when [lifecycle] reaches [minActiveState] (`STARTED` by default), returns `null` while
- * connecting or if the session rejects the connection, and releases both connected controllers and
- * in-flight connection futures when the lifecycle drops below [minActiveState] or leaves
- * composition.
+ * connecting or if the session rejects the connection, and synchronously releases both connected
+ * controllers and in-flight connection futures when the lifecycle drops below [minActiveState] or
+ * leaves composition.
  *
- * Matches the upcoming `androidx.media3.ui.compose.lifecycle.rememberMediaController` signature
- * so migrating to Media3's official API is a drop-in swap.
+ * Always binds using `applicationContext` (never an `Activity` context) so Media3's asynchronous
+ * `Handler`-posted `unbindService()` during Activity destruction/recreation can never trigger
+ * `ServiceConnectionLeaked` or `IllegalArgumentException: Service not registered`.
+ *
+ * Matches the upcoming `androidx.media3.ui.compose.lifecycle.rememberMediaController` signature so
+ * migrating to Media3's official composable is a drop-in swap.
  */
 @Composable
 fun rememberMediaController(
@@ -44,15 +43,15 @@ fun rememberMediaController(
     minActiveState: Lifecycle.State = Lifecycle.State.STARTED,
     configure: MediaController.Builder.() -> Unit = {},
 ): MediaController? {
-    val context = LocalContext.current
+    val appContext = LocalContext.current.applicationContext
     val currentConfigure by rememberUpdatedState(configure)
     return rememberController(
-        context = context,
-        key = Pair(context, sessionToken),
+        appContext = appContext,
+        key = Pair(appContext, sessionToken),
         lifecycle = lifecycle,
         minActiveState = minActiveState,
         buildFuture = { onDisconnected ->
-            MediaController.Builder(context, sessionToken)
+            MediaController.Builder(appContext, sessionToken)
                 .setListener(
                     object : MediaController.Listener {
                         override fun onDisconnected(controller: MediaController) {
@@ -76,9 +75,9 @@ inline fun <reified S : MediaSessionService> rememberMediaController(
     minActiveState: Lifecycle.State = Lifecycle.State.STARTED,
     noinline configure: MediaController.Builder.() -> Unit = {},
 ): MediaController? {
-    val context = LocalContext.current
-    val sessionToken = remember(context) {
-        SessionToken(context, ComponentName(context, S::class.java))
+    val appContext = LocalContext.current.applicationContext
+    val sessionToken = remember(appContext) {
+        SessionToken(appContext, ComponentName(appContext, S::class.java))
     }
     return rememberMediaController(
         sessionToken = sessionToken,
@@ -98,15 +97,15 @@ fun rememberMediaBrowser(
     minActiveState: Lifecycle.State = Lifecycle.State.STARTED,
     configure: MediaBrowser.Builder.() -> Unit = {},
 ): MediaBrowser? {
-    val context = LocalContext.current
+    val appContext = LocalContext.current.applicationContext
     val currentConfigure by rememberUpdatedState(configure)
     return rememberController(
-        context = context,
-        key = Pair(context, sessionToken),
+        appContext = appContext,
+        key = Pair(appContext, sessionToken),
         lifecycle = lifecycle,
         minActiveState = minActiveState,
         buildFuture = { onDisconnected ->
-            MediaBrowser.Builder(context, sessionToken)
+            MediaBrowser.Builder(appContext, sessionToken)
                 .setListener(
                     object : MediaBrowser.Listener {
                         override fun onDisconnected(controller: MediaController) {
@@ -130,9 +129,9 @@ inline fun <reified S : MediaLibraryService> rememberMediaBrowser(
     minActiveState: Lifecycle.State = Lifecycle.State.STARTED,
     noinline configure: MediaBrowser.Builder.() -> Unit = {},
 ): MediaBrowser? {
-    val context = LocalContext.current
-    val sessionToken = remember(context) {
-        SessionToken(context, ComponentName(context, S::class.java))
+    val appContext = LocalContext.current.applicationContext
+    val sessionToken = remember(appContext) {
+        SessionToken(appContext, ComponentName(appContext, S::class.java))
     }
     return rememberMediaBrowser(
         sessionToken = sessionToken,
@@ -143,8 +142,8 @@ inline fun <reified S : MediaLibraryService> rememberMediaBrowser(
 }
 
 @Composable
-private fun <T : MediaController> rememberController(
-    context: Context,
+internal fun <T : MediaController> rememberController(
+    appContext: Context,
     key: Any,
     lifecycle: Lifecycle,
     minActiveState: Lifecycle.State,
@@ -156,49 +155,69 @@ private fun <T : MediaController> rememberController(
     }
 
     var controller by remember(key) { mutableStateOf<T?>(null) }
+    val currentBuildFuture by rememberUpdatedState(buildFuture)
+    val currentReleaseFuture by rememberUpdatedState(releaseFuture)
 
-    LaunchedEffect(key, lifecycle, minActiveState) {
-        lifecycle.repeatOnLifecycle(minActiveState) {
-            val future = buildFuture { disconnected ->
-                if (controller === disconnected) {
+    DisposableEffect(key, lifecycle, minActiveState) {
+        val startEvent = Lifecycle.Event.upTo(minActiveState)
+        val stopEvent = Lifecycle.Event.downFrom(minActiveState)
+        val mainExecutor = ContextCompat.getMainExecutor(appContext)
+        var activeFuture: ListenableFuture<T>? = null
+
+        fun disconnect() {
+            val future = activeFuture ?: return
+            activeFuture = null
+            controller = null
+            currentReleaseFuture(future)
+        }
+
+        fun connect() {
+            if (activeFuture != null) return
+            var thisFuture: ListenableFuture<T>? = null
+            val future = currentBuildFuture { disconnected ->
+                val expected = thisFuture
+                if ((expected != null && activeFuture === expected) || controller === disconnected) {
+                    activeFuture = null
                     controller = null
                 }
             }
-            try {
-                controller = awaitFutureOnMain(context, future, releaseFuture)
-                awaitCancellation()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Connection rejected or failed to bind — stay null cleanly
-                controller = null
-            } finally {
-                controller = null
-                releaseFuture(future)
+            thisFuture = future
+            activeFuture = future
+            future.addListener(
+                {
+                    if (activeFuture !== future) return@addListener
+                    try {
+                        controller = future.get()
+                    } catch (_: Exception) {
+                        if (activeFuture === future) {
+                            activeFuture = null
+                            controller = null
+                        }
+                    }
+                },
+                mainExecutor,
+            )
+        }
+
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                startEvent -> connect()
+                stopEvent -> disconnect()
+                Lifecycle.Event.ON_DESTROY -> disconnect()
+                else -> Unit
             }
+        }
+
+        lifecycle.addObserver(observer)
+        if (lifecycle.currentState.isAtLeast(minActiveState)) {
+            connect()
+        }
+
+        onDispose {
+            lifecycle.removeObserver(observer)
+            disconnect()
         }
     }
 
     return controller
-}
-
-private suspend fun <T> awaitFutureOnMain(
-    context: Context,
-    future: ListenableFuture<T>,
-    releaseFuture: (ListenableFuture<T>) -> Unit,
-): T = suspendCancellableCoroutine { cont ->
-    future.addListener(
-        {
-            if (!cont.isActive) return@addListener
-            try {
-                cont.resume(future.get())
-            } catch (t: Throwable) {
-                if (cont.isActive) cont.resumeWithException(t)
-            }
-        },
-        ContextCompat.getMainExecutor(context),
-    )
-    cont.invokeOnCancellation {
-        releaseFuture(future)
-    }
 }

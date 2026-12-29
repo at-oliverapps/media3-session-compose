@@ -4,11 +4,11 @@ import android.content.ComponentName
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
@@ -24,7 +24,7 @@ import com.google.common.util.concurrent.ListenableFuture
 /**
  * Remembers and manages a [MediaController] bound to [sessionToken] for the given [lifecycle].
  *
- * Connects when [lifecycle] reaches [minActiveState] (`STARTED` by default), returns `null` while
+ * Connects when [lifecycle] reaches [minActiveState] (`STARTED` by default), holds `null` while
  * connecting or if the session rejects the connection, and synchronously releases both connected
  * controllers and in-flight connection futures when the lifecycle drops below [minActiveState] or
  * leaves composition.
@@ -33,8 +33,8 @@ import com.google.common.util.concurrent.ListenableFuture
  * `Handler`-posted `unbindService()` during Activity destruction/recreation can never trigger
  * `ServiceConnectionLeaked` or `IllegalArgumentException: Service not registered`.
  *
- * Matches the upcoming `androidx.media3.ui.compose.lifecycle.rememberMediaController` signature so
- * migrating to Media3's official composable is a drop-in swap.
+ * Returns [State] so callers can either delegate with `by rememberMediaController(...)` or defer
+ * state reads in lambdas via `{ controllerState.value }`.
  */
 @Composable
 fun rememberMediaController(
@@ -42,7 +42,7 @@ fun rememberMediaController(
     lifecycle: Lifecycle = LocalLifecycleOwner.current.lifecycle,
     minActiveState: Lifecycle.State = Lifecycle.State.STARTED,
     configure: MediaController.Builder.() -> Unit = {},
-): MediaController? {
+): State<MediaController?> {
     val appContext = LocalContext.current.applicationContext
     val currentConfigure by rememberUpdatedState(configure)
     return rememberController(
@@ -74,9 +74,9 @@ inline fun <reified S : MediaSessionService> rememberMediaController(
     lifecycle: Lifecycle = LocalLifecycleOwner.current.lifecycle,
     minActiveState: Lifecycle.State = Lifecycle.State.STARTED,
     noinline configure: MediaController.Builder.() -> Unit = {},
-): MediaController? {
+): State<MediaController?> {
     val appContext = LocalContext.current.applicationContext
-    val sessionToken = remember(appContext) {
+    val sessionToken = remember(appContext, S::class) {
         SessionToken(appContext, ComponentName(appContext, S::class.java))
     }
     return rememberMediaController(
@@ -96,7 +96,7 @@ fun rememberMediaBrowser(
     lifecycle: Lifecycle = LocalLifecycleOwner.current.lifecycle,
     minActiveState: Lifecycle.State = Lifecycle.State.STARTED,
     configure: MediaBrowser.Builder.() -> Unit = {},
-): MediaBrowser? {
+): State<MediaBrowser?> {
     val appContext = LocalContext.current.applicationContext
     val currentConfigure by rememberUpdatedState(configure)
     return rememberController(
@@ -128,9 +128,9 @@ inline fun <reified S : MediaLibraryService> rememberMediaBrowser(
     lifecycle: Lifecycle = LocalLifecycleOwner.current.lifecycle,
     minActiveState: Lifecycle.State = Lifecycle.State.STARTED,
     noinline configure: MediaBrowser.Builder.() -> Unit = {},
-): MediaBrowser? {
+): State<MediaBrowser?> {
     val appContext = LocalContext.current.applicationContext
-    val sessionToken = remember(appContext) {
+    val sessionToken = remember(appContext, S::class) {
         SessionToken(appContext, ComponentName(appContext, S::class.java))
     }
     return rememberMediaBrowser(
@@ -149,12 +149,12 @@ internal fun <T : MediaController> rememberController(
     minActiveState: Lifecycle.State,
     buildFuture: (onDisconnected: (MediaController) -> Unit) -> ListenableFuture<T>,
     releaseFuture: (ListenableFuture<T>) -> Unit,
-): T? {
+): State<T?> {
     require(minActiveState.isAtLeast(Lifecycle.State.CREATED)) {
         "minActiveState must be at least Lifecycle.State.CREATED, was $minActiveState"
     }
 
-    var controller by remember(key) { mutableStateOf<T?>(null) }
+    val controller = remember(key) { mutableStateOf<T?>(null) }
     val currentBuildFuture by rememberUpdatedState(buildFuture)
     val currentReleaseFuture by rememberUpdatedState(releaseFuture)
 
@@ -167,7 +167,7 @@ internal fun <T : MediaController> rememberController(
         fun disconnect() {
             val future = activeFuture ?: return
             activeFuture = null
-            controller = null
+            controller.value = null
             currentReleaseFuture(future)
         }
 
@@ -176,9 +176,9 @@ internal fun <T : MediaController> rememberController(
             var thisFuture: ListenableFuture<T>? = null
             val future = currentBuildFuture { disconnected ->
                 val expected = thisFuture
-                if ((expected != null && activeFuture === expected) || controller === disconnected) {
+                if ((expected != null && activeFuture === expected) || controller.value === disconnected) {
                     activeFuture = null
-                    controller = null
+                    controller.value = null
                 }
             }
             thisFuture = future
@@ -187,11 +187,11 @@ internal fun <T : MediaController> rememberController(
                 {
                     if (activeFuture !== future) return@addListener
                     try {
-                        controller = future.get()
+                        controller.value = future.get()
                     } catch (_: Exception) {
                         if (activeFuture === future) {
                             activeFuture = null
-                            controller = null
+                            controller.value = null
                         }
                     }
                 },
